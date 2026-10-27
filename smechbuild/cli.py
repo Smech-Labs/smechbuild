@@ -5,7 +5,7 @@ import os
 import sys
 import time
 
-from . import build as build_mod, buildd, bootstrap, config, graph, recipe, repo, state
+from . import build as build_mod, buildd, bootstrap, builder, config, graph, recipe, registry, repo, server, service, signing, state
 
 
 def _cfg(args):
@@ -63,7 +63,7 @@ def cmd_build(args):
     cfg = _cfg(args)
     st = state.State(cfg.db)
     buildd.refresh(cfg, st)
-    row = st.get(args.source)
+    row = st.get(args.source, cfg.arch)
     if row is None:
         print(f"no such source: {args.source}", file=sys.stderr)
         return 1
@@ -71,7 +71,7 @@ def cmd_build(args):
         print(f"{args.source} is {row['state']}: {row['reason']}", file=sys.stderr)
         return 1
     buildd.build_one(cfg, st, only=args.source, log=print)
-    row = st.get(args.source)
+    row = st.get(args.source, cfg.arch)
     print(f"{args.source}: {row['state']}")
     return 0 if row["state"] == "built" else 1
 
@@ -80,7 +80,7 @@ def cmd_buildd(args):
     cfg = _cfg(args)
     st = state.State(cfg.db)
     while True:
-        st.reap(cfg.build_timeout + 600)
+        st.reap(cfg.max_transient_attempts)
         n = buildd.run(cfg, st, max_builds=args.max)
         if args.once or args.max is not None:
             print(f"built {n} source(s)")
@@ -89,17 +89,72 @@ def cmd_buildd(args):
 
 
 def cmd_retry(args):
-    st = state.State(_cfg(args).db)
-    st.retry(args.source)
+    cfg = _cfg(args)
+    state.State(cfg.db).retry(args.source, cfg.arch)
     return 0
 
 
 def cmd_history(args):
-    st = state.State(_cfg(args).db)
-    for h in st.history(args.source):
+    cfg = _cfg(args)
+    st = state.State(cfg.db)
+    for h in st.history(args.source, cfg.arch):
         print(time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(h["at"])),
               f"{h['old'] or '-':12} -> {h['new']:12} {h['note'][:80]}")
     return 0
+
+
+def cmd_keygen(args):
+    pub = signing.generate_key(args.path)
+    print(f"private key: {args.path}  (keep it on the machine that uses it; mode 0600)")
+    print(f"public key:  {pub}")
+    print(f"fingerprint: {signing.fingerprint(signing.read_text(pub))}")
+    return 0
+
+
+def cmd_serve(args):
+    cfg = _cfg(args)
+    if not cfg.archive_key and not args.insecure:
+        print("smechbuild: no archive_key configured, so the repository would be served unsigned. "
+              "Set archive_key, or pass --insecure for local development.", file=sys.stderr)
+        return 1
+    server.serve(service.Service(cfg), tls_cert=cfg.tls_cert or None, tls_key=cfg.tls_key or None)
+    return 0
+
+
+def cmd_builder(args):
+    cfg = _cfg(args)
+    if not cfg.archive_pubkey and not cfg.allow_unsigned:
+        print("smechbuild: archive_pubkey is not set; refusing to build from an unsigned repository "
+              "(set allow_unsigned = true for local development).", file=sys.stderr)
+        return 1
+    return builder.run(cfg, once=args.once, poll=args.poll)
+
+
+def cmd_reindex(args):
+    cfg = _cfg(args)
+    with repo.lock(cfg.repo):
+        repo.write_indexes(cfg.repo, cfg.archive_key or None)
+    print("indexes rewritten" + (" and signed" if cfg.archive_key else " (unsigned)"))
+    return 0
+
+
+def cmd_builders(args):
+    cfg = _cfg(args)
+    for b in registry.Registry(cfg.builders).all():
+        print(f"{b.name:20} {'enabled ' if b.enabled else 'DISABLED'} arches={','.join(b.arches)} "
+              f"key={signing.fingerprint(b.pubkey)[:16]}")
+    return 0
+
+
+def cmd_verify_status(args):
+    cfg = _cfg(args)
+    st = state.State(cfg.db)
+    rows = st.verifications(args.source)
+    for v in rows:
+        print(f"{v['name']:20} {v['binary_version']:16} {v['state']:9} built-by={v['original_builder']:12} "
+              f"checked-by={v['verifier'] or '-':12} {v['detail'][:70]}")
+    bad = [v for v in rows if v["state"] == "mismatch"]
+    return 1 if bad else 0
 
 
 def main(argv=None):
@@ -121,6 +176,21 @@ def main(argv=None):
     p.add_argument("--max", type=int, help="stop after N builds")
     p.add_argument("--interval", type=int, default=60)
     p.set_defaults(fn=cmd_buildd)
+    p = sub.add_parser("keygen", help="create an Ed25519 key pair")
+    p.add_argument("path")
+    p.set_defaults(fn=cmd_keygen)
+    p = sub.add_parser("serve", help="run the central service (queue, upload ingest, repository)")
+    p.add_argument("--insecure", action="store_true", help="allow running without an archive signing key")
+    p.set_defaults(fn=cmd_serve)
+    p = sub.add_parser("builder", help="run a builder that takes work from a service")
+    p.add_argument("--once", action="store_true")
+    p.add_argument("--poll", type=int, default=30)
+    p.set_defaults(fn=cmd_builder)
+    sub.add_parser("reindex", help="rewrite and re-sign the repository indexes").set_defaults(fn=cmd_reindex)
+    sub.add_parser("builders", help="list registered builders").set_defaults(fn=cmd_builders)
+    p = sub.add_parser("verify-status", help="reproducibility checks (exit 1 if any build did not reproduce)")
+    p.add_argument("source", nargs="?")
+    p.set_defaults(fn=cmd_verify_status)
     for name, fn in (("retry", cmd_retry), ("history", cmd_history)):
         p = sub.add_parser(name)
         p.add_argument("source")

@@ -1,14 +1,18 @@
-"""Assemble a build sysroot from published .spkg files (sbuild's chroot setup)."""
+"""Assemble a build sysroot from published .spkg files (sbuild's chroot setup).
+
+`view` is a repo.LocalView or mirror.HttpView: where the index and packages
+come from. Nothing here reads the network or the repository directory itself.
+"""
 
 import os
 import shutil
 import subprocess
 
-from . import recipe as recipe_mod
 from . import spkg
+from .errors import SmechbuildError
 
 
-class SysrootError(Exception):
+class SysrootError(SmechbuildError):
     pass
 
 
@@ -16,19 +20,15 @@ def _synthetic_name(source):
     return f"build-env-{source}"
 
 
-def solve(cfg, recipe, workdir):
+def solve(cfg, recipe, workdir, view):
     """Ask spk's solver for the exact closure of the recipe's Build-Depends.
     Returns [(name, version)] in install order, excluding the synthetic package."""
     if not recipe.build_depends:
         return []
-    meta_path = os.path.join(cfg.repo, "index.meta")
-    if not os.path.isfile(meta_path):
-        raise SysrootError(f"{recipe.name}: repo has no index.meta, cannot resolve Build-Depends")
+    meta = view.index_meta()
     envrepo = os.path.join(workdir, "envrepo")
     os.makedirs(envrepo, exist_ok=True)
     synth = _synthetic_name(recipe.name)
-    with open(meta_path) as f:
-        meta = f.read()
     with open(os.path.join(envrepo, "index.meta"), "w") as f:
         f.write(meta.rstrip("\n") + "\n\n")
         f.write(f"name: {synth}\nversion: 1\ndepends: {', '.join(recipe.build_depends)}\n"
@@ -46,27 +46,35 @@ def solve(cfg, recipe, workdir):
     return [(n, v) for n, v in plan if n != synth]
 
 
-def pool_path(cfg, name, version):
-    return os.path.join(cfg.repo, "pool", f"{name}_{version}.spkg")
+def _extract(view, name, version, sysroot, expect_sha256=None):
+    path = view.fetch_pool(name, version, expect_sha256=expect_sha256)
+    ctl = spkg.read_control(path)
+    spkg.extract_data(path, sysroot)
+    return path, ctl
 
 
-def assemble(cfg, plan, sysroot):
-    """Extract every package of the plan into sysroot. Returns
-    (build_depends records, {soname: (package, version)})."""
+def assemble(view, plan, sysroot):
+    """Extract every package of the plan. Returns (build_depends records,
+    {soname: (package, version)})."""
     records, sonames = [], {}
     for name, version in plan:
-        path = pool_path(cfg, name, version)
-        if not os.path.isfile(path):
-            raise SysrootError(f"{name} {version} is in index.meta but {path} does not exist")
-        ctl = spkg.read_control(path)
-        spkg.extract_data(path, sysroot)
-        records.append({
-            "name": name, "version": version,
-            "sha256": spkg.file_sha256(path), "abi": ctl.get("abi", ""),
-        })
+        path, ctl = _extract(view, name, version, sysroot)
+        records.append({"name": name, "version": version,
+                        "sha256": spkg.file_sha256(path), "abi": ctl.get("abi", "")})
         for so in filter(None, ctl.get("sonames", "").split(",")):
             sonames[so] = (name, version)
     return records, sonames
+
+
+def assemble_pinned(view, records, sysroot):
+    """Rebuild the exact environment an earlier build recorded: every package
+    must exist with the recorded sha256 or the attempt is refused."""
+    sonames = {}
+    for rec in records:
+        _path, ctl = _extract(view, rec["name"], rec["version"], sysroot, expect_sha256=rec["sha256"])
+        for so in filter(None, ctl.get("sonames", "").split(",")):
+            sonames[so] = (rec["name"], rec["version"])
+    return [dict(r) for r in records], sonames
 
 
 def prepare_dirs(workdir):

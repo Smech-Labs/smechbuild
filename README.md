@@ -8,9 +8,10 @@ Written with AI assistance (Claude). Unit tests cover recipes, the graph and
 planner, the state machine, packaging and the repo; the sandboxed build path was
 run end to end on three packages only. Review it like any other new code.
 
-Status: first slice. It builds real packages end to end (gmp, mpfr, mpc are the
-proof), but the existing `spk-compile.py` pipeline still builds the actual OS
-image. Recipes for the rest of the system do not exist yet.
+Status: the build system is complete enough to scale; the package set is not. It
+builds real packages end to end (gmp, mpfr, mpc are the proof) on one host or
+across many, but the existing `spk-compile.py` pipeline still builds the actual
+OS image and recipes for the rest of the system do not exist yet.
 
 ## Quick start
 
@@ -19,13 +20,32 @@ cp smechbuild.toml.example smechbuild.toml    # edit paths
 python3 -m smechbuild check                   # validate recipes + graph
 python3 -m smechbuild bootstrap               # one-time: import the cross toolchain's sysroot
 python3 -m smechbuild plan                    # what needs building, and why
-python3 -m smechbuild buildd --once           # build everything that is ready
+python3 -m smechbuild buildd --once           # build everything that is ready (single host)
 python3 -m smechbuild status                  # queue state
 python3 -m smechbuild history gmp             # state transitions
 ```
 
 Needs: Python 3.12+, rootless podman, `readelf`, and the `spk` binary (its
 solver resolves Build-Depends; `spk solve --porcelain`, `SPK_ROOT`).
+
+## Running it on many machines
+
+One **service** holds the queue, accepts uploads, publishes and signs the
+repository; any number of **builders** claim work over HTTP, build in the
+sandbox, and upload. Every request is signed with the builder's Ed25519 key.
+
+```sh
+smechbuild keygen keys/archive            # service: the archive signing key
+smechbuild serve                          # service
+smechbuild keygen keys/me                 # builder: send me.pub to the service admin
+smechbuild builder                        # builder: loop forever (--once for a single job)
+smechbuild verify-status                  # did independent rebuilds reproduce?
+```
+
+A second builder automatically re-builds each package from the first build's
+pinned inputs and the service compares the hashes. `docs/PROTOCOL.md`,
+`docs/THREAT-MODEL.md` and `docs/OPERATIONS.md` describe the protocol, what is
+and is not defended, and how to deploy it. `contrib/` has systemd units.
 
 ## Writing a recipe
 
@@ -74,9 +94,12 @@ python3 -I -m unittest discover -s . -t .
 
 ## Known gaps
 
-* Single host. The DB and claim protocol allow several builders, nothing
-  distributes work yet.
-* Repository and packages are not signed.
+* The archive key sits on the service host. A real deployment should sign
+  indexes from an offline/HSM-backed key (see `docs/THREAT-MODEL.md`).
+* `spk` verifies `index.meta.sig` (per-repo `key:` in its repo config; see spk's README),
+  with the same freshness, rollback and sha256-pin checks as smechbuild's own mirror.
+* Architectures: the queue is keyed on `(source, arch)` and builders advertise
+  arches, but plan and repository are single-architecture today.
 * Only the first `Sources` entry is unpacked; the rest are copied to `/build/extra`.
 * `LIBDIR` is `/usr/lib`; reconcile with the multiarch layout in `SABI.md`
   before packaging anything that ships into the current image.

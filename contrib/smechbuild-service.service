@@ -1,0 +1,19 @@
+[Unit]
+Description=smechbuild service (queue, ingest, repository)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=smechbuild
+WorkingDirectory=/srv/smechbuild
+ExecStart=/usr/bin/python3 -m smechbuild -c /srv/smechbuild/smechbuild.toml serve
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/smechbuild
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -127,8 +127,9 @@ def plan(recipes, buildinfos, repo, builder_digest=None):
         if bi is None:
             reasons.append("never built")
         else:
-            if bi.get("version") != r.full_version:
-                reasons.append(f"version {bi.get('version')} -> {r.full_version}")
+            built_from = bi.get("source_version", bi.get("version"))
+            if built_from != r.full_version:
+                reasons.append(f"version {built_from} -> {r.full_version}")
             if bi.get("recipe_digest") != recipe_mod.digest(r):
                 reasons.append("recipe changed")
             if builder_digest and bi.get("builder_digest") != builder_digest:

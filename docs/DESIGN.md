@@ -12,11 +12,14 @@ replaces.
 | sbuild / schroot | rootless podman, `--network=none`, fresh sysroot per build | `sandbox.py`, `build.py` |
 | `dpkg-shlibdeps` | `Depends` generated from ELF `NEEDED` | `shlibs.py` |
 | `dh_missing --fail-missing` | files left over after splitting fail the build | `package.py` |
-| `.buildinfo` | JSON record of every build-dependency version, hash and ABI | `buildinfo.py` |
+| `.buildinfo` | JSON record of every build-dependency version, hash and ABI | `build.py` |
 | wanna-build | sqlite state DB with a state machine and history | `state.py` |
 | buildd | claims `needs-build` sources, builds, handles Dep-Wait and failure | `buildd.py` |
 | transitions / binNMU | automatic rebuild when a build-dependency's ABI changes | `graph.py` |
-| dak / reprepro | pool + `index.txt` + `index.meta` (what `spk` reads) | `repo.py` |
+| dak / reprepro | pool + signed `index.txt` + `index.meta` (what `spk` reads) | `repo.py`, `ingest.py` |
+| buildd on many hosts, `dput` uploads | HTTP service + signed builder protocol, ingest that trusts nothing | `service.py`, `server.py`, `client.py`, `builder.py` |
+| reproducible-builds rebuilders | a different builder rebuilds from pinned inputs and the service compares | `service.finish_verify` |
+| binNMU versions | `+bN` binary versions; published versions are immutable | `build.binary_version`, `repo.publish` |
 
 ## Rules
 
@@ -74,10 +77,18 @@ Every transition is appended to a history table.
 "Everything from source" is true for the target system at stage 1 and for the
 whole chain only after stage 2.
 
+## Distributed operation
+
+`docs/PROTOCOL.md` (messages), `docs/THREAT-MODEL.md` (what is defended and what
+is not) and `docs/OPERATIONS.md` (deployment). In short: leases and heartbeats
+instead of trust that a builder finishes; transient failures given back with
+back-off, permanent ones sticky; builds ordered by recipe priority then by how
+many sources depend on them; every upload checked against the claim, the
+recipe, a manifest and the published inputs before it is published.
+
 ## Not built yet
 
-* Distributing builds across machines (the buildd loop is single-host; the DB
-  and claim protocol are written so several builders can share one DB file
-  later or a server DB).
-* Signing the repository (reuse the existing Smech Labs archive keyring).
-* Binary-package signing and the root key ceremony.
+* Signing with an offline/HSM key and the root key ceremony (the service host
+  currently holds the archive key).
+* A queue per architecture; plan and repository are single-architecture.
+* Build profiles and cross-only Build-Depends to break dependency cycles.

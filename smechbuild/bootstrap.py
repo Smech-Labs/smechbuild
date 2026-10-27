@@ -97,10 +97,10 @@ def import_toolchain(cfg, log=print):
         outputs.append(path)
         log(f"  {name} {versions[name]}: {len(rels)} files")
     repo.publish(cfg.repo, outputs, {
-        "source": "toolchain-import", "version": f"{glibc_v}-1", "bootstrap": True,
-        "triplet": cfg.triplet, "recipe_digest": "", "build_depends": [],
+        "source": "toolchain-import", "version": f"{glibc_v}-1", "source_version": f"{glibc_v}-1",
+        "bootstrap": True, "triplet": cfg.triplet, "recipe_digest": "", "build_depends": [],
         "outputs": [{"name": os.path.basename(p)} for p in outputs],
-    })
+    }, sign_key=cfg.archive_key or None)
     return outputs
 
 

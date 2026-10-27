@@ -2,10 +2,14 @@
 
 import hashlib
 import os
+import urllib.error
 import urllib.request
 
 
-class FetchError(Exception):
+from .errors import SmechbuildError
+
+
+class FetchError(SmechbuildError):
     pass
 
 
@@ -35,8 +39,11 @@ def fetch(src, cache_dir: str) -> str:
                 f"recipe says {src.sha256} ({src.size} bytes)"
             )
         os.replace(tmp, dest)
+    except urllib.error.HTTPError as e:
+        # 5xx is the server's problem and may pass; 404 and friends mean the recipe is wrong
+        raise FetchError(f"{src.url}: HTTP {e.code}", transient=e.code >= 500) from None
     except OSError as e:
-        raise FetchError(f"{src.url}: {e}") from None
+        raise FetchError(f"{src.url}: {e}", transient=True) from None
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

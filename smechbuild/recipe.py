@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 BUILD_SYSTEMS = ("autotools", "cmake", "meson", "custom")
+PRIORITIES = {"required": 0, "important": 1, "standard": 2, "optional": 3}
 _NAME = re.compile(r"^[a-z0-9][a-z0-9+.\-]*$")
 _VERSION = re.compile(r"^[0-9][A-Za-z0-9.+~]*$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -50,6 +51,7 @@ class Recipe:
     packages: list
     configure_args: str
     path: str
+    priority: int = 2  # required=0 important=1 standard=2 optional=3; lower builds first
 
     @property
     def full_version(self) -> str:
@@ -146,6 +148,10 @@ def load(path: str) -> Recipe:
     if bs == "custom" and not os.path.isfile(os.path.join(path, "rules")):
         raise RecipeError(f"{where}: Build-System: custom requires a rules file")
 
+    prio_name = src.get("priority", "standard")
+    if prio_name not in PRIORITIES:
+        raise RecipeError(f"{where}: Priority must be one of {sorted(PRIORITIES)}")
+
     sources = []
     for line in src.get("sources", "").strip().splitlines():
         parts = line.split()
@@ -202,6 +208,7 @@ def load(path: str) -> Recipe:
         packages=packages,
         configure_args=src.get("configure-args", ""),
         path=os.path.abspath(path),
+        priority=PRIORITIES[prio_name],
     )
 
 

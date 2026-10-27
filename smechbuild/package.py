@@ -12,7 +12,10 @@ from . import recipe as recipe_mod
 from . import shlibs, spkg, version
 
 
-class PackagingError(Exception):
+from .errors import SmechbuildError
+
+
+class PackagingError(SmechbuildError):
     pass
 
 
@@ -119,9 +122,9 @@ def shlib_depends(payload_dir, own_sonames, external_sonames, ignore=()):
     return deps, unresolved
 
 
-def merge_depends(manual: str, generated: dict, self_name: str, full_version: str):
+def merge_depends(manual: str, generated: dict, self_name: str, bver: str):
     """Hand-written Depends win; generated ones fill in the rest."""
-    manual = manual.replace("${binary:Version}", full_version)
+    manual = manual.replace("${binary:Version}", bver)
     out = recipe_mod.split_deps(manual)
     have = {d.split("(")[0].split("|")[0].strip() for d in out}
     for pkg in sorted(generated):
@@ -129,7 +132,7 @@ def merge_depends(manual: str, generated: dict, self_name: str, full_version: st
             continue
         ver, sibling = generated[pkg]
         if sibling:
-            out.append(f"{pkg} (= {full_version})")
+            out.append(f"{pkg} (= {bver})")
         elif ver:
             out.append(f"{pkg} (>= {ver})")
         else:
@@ -137,10 +140,10 @@ def merge_depends(manual: str, generated: dict, self_name: str, full_version: st
     return ", ".join(out)
 
 
-def build_control(recipe, pkg, depends, payload_dir, architecture, abi, sonames):
+def build_control(recipe, pkg, depends, payload_dir, architecture, abi, sonames, bver):
     return {
         "name": pkg.name,
-        "version": recipe.full_version,
+        "version": bver,
         "architecture": architecture,
         "maintainer": recipe.maintainer,
         "installed-size": str(installed_size_kib(payload_dir)),

@@ -1,0 +1,18 @@
+[Unit]
+Description=smechbuild builder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=smechbuild
+WorkingDirectory=/var/lib/smechbuild
+ExecStart=/usr/bin/python3 -m smechbuild -c /etc/smechbuild/builder.toml builder
+Restart=always
+RestartSec=10
+# rootless podman needs user namespaces and a real user session
+# (loginctl enable-linger smechbuild); keep this unit otherwise confined.
+NoNewPrivileges=no
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
